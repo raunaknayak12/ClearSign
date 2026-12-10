@@ -42,10 +42,17 @@ export function useFileUpload(): UseFileUploadReturn {
     setSelectedFile(file);
 
     // ── Client-side MIME type validation ──
+    const fileNameLower = file.name.toLowerCase();
+    const hasAllowedExt =
+      fileNameLower.endsWith(".pdf") || fileNameLower.endsWith(".docx");
+    const isGenericMime =
+      !file.type || file.type === "application/octet-stream";
+
     if (
       !ACCEPTED_MIME_TYPES.includes(
         file.type as (typeof ACCEPTED_MIME_TYPES)[number]
-      )
+      ) &&
+      !(isGenericMime && hasAllowedExt)
     ) {
       setError(UI_COPY.ERROR_UNSUPPORTED_TYPE);
       setUploadState("error");
