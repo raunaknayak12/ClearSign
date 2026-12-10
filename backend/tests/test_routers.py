@@ -44,6 +44,42 @@ class TestAnalyseEndpoint:
         )
         assert response.status_code == 413
 
+    def test_octet_stream_pdf_accepted_for_sse(self):
+        """Generic octet-stream MIME with .pdf extension and %PDF header should pass validation."""
+        response = client.post(
+            "/api/v1/analyse",
+            files={"file": ("nda.pdf", b"%PDF-1.4\ncorrupted", "application/octet-stream")},
+        )
+        assert response.status_code == 200
+        assert "Could not open this PDF" in response.text
+
+    def test_llm_error_emits_specific_sse_error(self, monkeypatch):
+        """LLMServiceError during analysis should emit its message in the SSE error event."""
+        from app.models.response import DocumentAnalysis
+        from app.services.groq_client import LLMServiceError
+
+        monkeypatch.setattr(
+            "app.routers.analyse.extract_text",
+            lambda _bytes, _ft: DocumentAnalysis(
+                raw_text="Section 1. Confidentiality\nThe receiving party shall keep secrets.",
+                char_count=66,
+                page_count=1,
+                file_type="pdf",
+            ),
+        )
+
+        async def _fail_classify(_text):
+            raise LLMServiceError("Our AI service is temporarily busy. Please wait a moment and try again.")
+
+        monkeypatch.setattr("app.routers.analyse.classify_document", _fail_classify)
+
+        response = client.post(
+            "/api/v1/analyse",
+            files={"file": ("nda.pdf", b"%PDF-1.4\nvalid", "application/pdf")},
+        )
+        assert response.status_code == 200
+        assert "Our AI service is temporarily busy" in response.text
+
 
 class TestQAEndpoint:
     """Tests for POST /api/v1/qa."""
