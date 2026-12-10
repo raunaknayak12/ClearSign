@@ -52,7 +52,20 @@ async def validate_upload(file: UploadFile) -> tuple[bytes, str]:
         )
 
     # ── MIME type check ──
-    content_type = file.content_type or ""
+    content_type = (file.content_type or "").lower()
+    filename = (file.filename or "").lower()
+    header = file_bytes[:8]
+
+    if content_type in ("", "application/octet-stream"):
+        if filename.endswith(".pdf") and header[:4] == MAGIC_BYTES["pdf"]:
+            return file_bytes, "pdf"
+        if filename.endswith(".docx") and header[:4] == MAGIC_BYTES["docx"]:
+            return file_bytes, "docx"
+        raise HTTPException(
+            status_code=415,
+            detail="Only PDF and DOCX files are accepted.",
+        )
+
     if content_type not in ALLOWED_MIME_TYPES:
         raise HTTPException(
             status_code=415,
@@ -60,9 +73,7 @@ async def validate_upload(file: UploadFile) -> tuple[bytes, str]:
         )
 
     # ── Magic bytes check ──
-    # Read first 8 bytes to verify file signature matches declared type
-    header = file_bytes[:8]
-
+    # Verify file signature matches declared type
     if content_type == "application/pdf":
         if not header[:4] == MAGIC_BYTES["pdf"]:
             raise HTTPException(
