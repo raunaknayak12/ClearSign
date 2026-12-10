@@ -49,6 +49,27 @@ const INITIAL_STATE: AnalysisState = {
  * SSE format: lines starting with "event:", "data:", "id:"
  * separated by double newlines.
  */
+function parseSSEBlock(
+  block: string
+): { event: string; data: string; id?: string } | null {
+  const lines = block.split("\n");
+  let event = "";
+  let data = "";
+  let id: string | undefined;
+
+  for (const line of lines) {
+    if (line.startsWith("event:")) {
+      event = line.slice(6).trim();
+    } else if (line.startsWith("data:")) {
+      data = line.slice(5).trim();
+    } else if (line.startsWith("id:")) {
+      id = line.slice(3).trim();
+    }
+  }
+
+  return event && data ? { event, data, id } : null;
+}
+
 async function* parseSSE(
   reader: ReadableStreamDefaultReader<Uint8Array>
 ): AsyncGenerator<{ event: string; data: string; id?: string }> {
@@ -57,33 +78,31 @@ async function* parseSSE(
 
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done) {
+      buffer += decoder.decode();
+      break;
+    }
 
-    buffer += decoder.decode(value, { stream: true });
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
 
     // Split on double newlines (SSE event boundary)
     const parts = buffer.split("\n\n");
     buffer = parts.pop() || "";
 
     for (const part of parts) {
-      const lines = part.split("\n");
-      let event = "";
-      let data = "";
-      let id: string | undefined;
-
-      for (const line of lines) {
-        if (line.startsWith("event: ")) {
-          event = line.slice(7).trim();
-        } else if (line.startsWith("data: ")) {
-          data = line.slice(6).trim();
-        } else if (line.startsWith("id: ")) {
-          id = line.slice(4).trim();
-        }
+      const parsed = parseSSEBlock(part);
+      if (parsed) {
+        yield parsed;
       }
+    }
+  }
 
-      if (event && data) {
-        yield { event, data, id };
-      }
+  // Flush any trailing event if the stream ended without a final blank line
+  const trailing = buffer.replace(/\r\n/g, "\n").trim();
+  if (trailing) {
+    const parsed = parseSSEBlock(trailing);
+    if (parsed) {
+      yield parsed;
     }
   }
 }
@@ -184,6 +203,14 @@ export function useSSE() {
     []
   );
 
+  const setError = useCallback((message: string) => {
+    setState((prev) => ({
+      ...prev,
+      error: message,
+      isComplete: true,
+    }));
+  }, []);
+
   /**
    * Reset analysis state to initial values.
    */
@@ -220,5 +247,5 @@ export function useSSE() {
     });
   }, []);
 
-  return { state, consumeStream, reset, loadAnalysis };
+  return { state, consumeStream, reset, loadAnalysis, setError };
 }
