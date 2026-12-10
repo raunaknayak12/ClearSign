@@ -8,8 +8,10 @@ Phase 4.4 — Context window chunking for documents exceeding ~8k tokens.
 
 import io
 import logging
+import zipfile
 
 import docx
+import docx.opc.exceptions
 import fitz  # PyMuPDF
 
 from ..models.response import DocumentAnalysis
@@ -32,7 +34,19 @@ def extract_pdf_text(file_bytes: bytes) -> DocumentAnalysis:
     Raises:
         ValueError: If no text could be extracted (scanned/image PDF).
     """
-    doc = fitz.open(stream=file_bytes, filetype="pdf")
+    try:
+        doc = fitz.open(stream=file_bytes, filetype="pdf")
+    except (fitz.FileDataError, RuntimeError) as exc:
+        raise ValueError(
+            "Could not open this PDF. Please check that it is a valid, uncorrupted PDF file."
+        ) from exc
+
+    if doc.is_encrypted:
+        doc.close()
+        raise ValueError(
+            "This PDF is password-protected. Please upload an unlocked PDF or DOCX."
+        )
+
     pages: list[str] = []
 
     for page_num in range(len(doc)):
@@ -85,7 +99,23 @@ def extract_docx_text(file_bytes: bytes) -> DocumentAnalysis:
     Raises:
         ValueError: If no text could be extracted.
     """
-    doc = docx.Document(io.BytesIO(file_bytes))
+    if file_bytes[:4] == b"\xd0\xcf\x11\xe0":
+        raise ValueError(
+            "Legacy .doc files are not supported. Please save or export as .docx or .pdf and try again."
+        )
+
+    try:
+        doc = docx.Document(io.BytesIO(file_bytes))
+    except (
+        docx.opc.exceptions.PackageNotFoundError,
+        zipfile.BadZipFile,
+        KeyError,
+        ValueError,
+    ) as exc:
+        raise ValueError(
+            "Could not read this DOCX file. Please check that it is a valid, uncorrupted DOCX document."
+        ) from exc
+
     parts: list[str] = []
 
     # Extract paragraph text
