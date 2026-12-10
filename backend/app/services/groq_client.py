@@ -14,9 +14,20 @@ import logging
 import os
 from collections.abc import AsyncGenerator
 
-from groq import AsyncGroq, RateLimitError
+from groq import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AsyncGroq,
+    AuthenticationError,
+    RateLimitError,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class LLMServiceError(RuntimeError):
+    """Raised when the upstream AI inference service fails."""
 
 # ---------------------------------------------------------------------------
 # Client Initialisation
@@ -37,8 +48,21 @@ def get_client() -> AsyncGroq:
 
 
 # Model identifiers from environment (swappable without code change)
-MODEL_LARGE = os.getenv("GROQ_MODEL_LARGE", "llama-3.3-70b-versatile")
-MODEL_SMALL = os.getenv("GROQ_MODEL_SMALL", "llama-3.1-8b-instant")
+DEFAULT_MODEL_LARGE = "openai/gpt-oss-120b"
+DEFAULT_MODEL_SMALL = "openai/gpt-oss-20b"
+MODEL_LARGE = os.getenv("GROQ_MODEL_LARGE", DEFAULT_MODEL_LARGE)
+MODEL_SMALL = os.getenv("GROQ_MODEL_SMALL", DEFAULT_MODEL_SMALL)
+
+_FALLBACK_MODELS = {
+    MODEL_LARGE: DEFAULT_MODEL_LARGE,
+    MODEL_SMALL: DEFAULT_MODEL_SMALL,
+    "llama-3.3-70b-versatile": DEFAULT_MODEL_LARGE,
+    "llama-3.1-8b-instant": DEFAULT_MODEL_SMALL,
+}
+
+
+def _is_model_not_found(exc: APIStatusError) -> bool:
+    return exc.status_code == 404 or "model_not_found" in str(exc)
 
 # Retry configuration (TRD §8.1, Backend Schema §11)
 MAX_RETRIES = 3
@@ -71,17 +95,18 @@ async def call_completion(
         The full response content string.
     """
     client = get_client()
+    active_model = model
 
     for attempt in range(MAX_RETRIES):
         try:
             response = await client.chat.completions.create(
-                model=model,
+                model=active_model,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=max_tokens,
                 temperature=temperature,
             )
             return response.choices[0].message.content or ""
-        except RateLimitError:
+        except RateLimitError as exc:
             if attempt < MAX_RETRIES - 1:
                 delay = RETRY_DELAYS[attempt]
                 logger.warning(
@@ -92,7 +117,33 @@ async def call_completion(
                 )
                 await asyncio.sleep(delay)
             else:
-                raise
+                raise LLMServiceError(
+                    "Our AI service is temporarily busy. Please wait a moment and try again."
+                ) from exc
+        except AuthenticationError as exc:
+            logger.error("Groq authentication failed: %s", exc)
+            raise LLMServiceError(
+                "AI service configuration error. Please try again later."
+            ) from exc
+        except (APITimeoutError, APIConnectionError) as exc:
+            logger.warning("Groq connection/timeout error: %s", exc)
+            raise LLMServiceError(
+                "Could not reach the AI service in time. Please try again."
+            ) from exc
+        except APIStatusError as exc:
+            fallback = _FALLBACK_MODELS.get(active_model)
+            if _is_model_not_found(exc) and fallback and fallback != active_model:
+                logger.warning(
+                    "Groq model %s unavailable; falling back to %s",
+                    active_model,
+                    fallback,
+                )
+                active_model = fallback
+                continue
+            logger.warning("Groq API status error (%s): %s", exc.status_code, exc)
+            raise LLMServiceError(
+                "The AI service returned an unexpected error. Please try again."
+            ) from exc
 
     return ""  # Should not reach here
 
@@ -118,11 +169,12 @@ async def stream_completion(
         Response content tokens as strings.
     """
     client = get_client()
+    active_model = model
 
     for attempt in range(MAX_RETRIES):
         try:
             stream = await client.chat.completions.create(
-                model=model,
+                model=active_model,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=max_tokens,
                 temperature=temperature,
@@ -135,7 +187,7 @@ async def stream_completion(
 
             return  # Stream completed successfully
 
-        except RateLimitError:
+        except RateLimitError as exc:
             if attempt < MAX_RETRIES - 1:
                 delay = RETRY_DELAYS[attempt]
                 logger.warning(
@@ -146,7 +198,33 @@ async def stream_completion(
                 )
                 await asyncio.sleep(delay)
             else:
-                raise
+                raise LLMServiceError(
+                    "Our AI service is temporarily busy. Please wait a moment and try again."
+                ) from exc
+        except AuthenticationError as exc:
+            logger.error("Groq authentication failed: %s", exc)
+            raise LLMServiceError(
+                "AI service configuration error. Please try again later."
+            ) from exc
+        except (APITimeoutError, APIConnectionError) as exc:
+            logger.warning("Groq connection/timeout error: %s", exc)
+            raise LLMServiceError(
+                "Could not reach the AI service in time. Please try again."
+            ) from exc
+        except APIStatusError as exc:
+            fallback = _FALLBACK_MODELS.get(active_model)
+            if _is_model_not_found(exc) and fallback and fallback != active_model:
+                logger.warning(
+                    "Groq model %s unavailable; falling back to %s",
+                    active_model,
+                    fallback,
+                )
+                active_model = fallback
+                continue
+            logger.warning("Groq API status error (%s): %s", exc.status_code, exc)
+            raise LLMServiceError(
+                "The AI service returned an unexpected error. Please try again."
+            ) from exc
 
 
 # ---------------------------------------------------------------------------
