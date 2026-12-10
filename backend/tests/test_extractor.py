@@ -6,7 +6,7 @@ Tests PDF and DOCX extraction, empty file handling, and chunking.
 
 import pytest
 
-from app.services.extractor import chunk_text, extract_pdf_text
+from app.services.extractor import chunk_text, extract_docx_text, extract_pdf_text
 
 
 class TestChunkText:
@@ -70,12 +70,21 @@ startxref
         with pytest.raises(ValueError, match="couldn't read any text"):
             extract_pdf_text(minimal_pdf)
 
+    def test_corrupted_pdf_raises_value_error(self):
+        """A corrupted PDF should raise a descriptive ValueError."""
+        with pytest.raises(ValueError, match="Could not open this PDF"):
+            extract_pdf_text(b"%PDF-1.4\ncorrupted-garbage-bytes")
+
 
 class TestDOCXExtraction:
-    """Tests for DOCX text extraction.
+    """Tests for DOCX text extraction."""
 
-    Note: These tests require actual DOCX test files. In CI, they may be
-    skipped if test fixtures are not available.
-    """
+    def test_corrupted_docx_raises_value_error(self):
+        """A corrupted DOCX should raise a descriptive ValueError."""
+        with pytest.raises(ValueError, match="Could not read this DOCX file"):
+            extract_docx_text(b"PK\x03\x04not-a-valid-docx-archive")
 
-    pass  # DOCX test fixtures would be added here
+    def test_legacy_doc_raises_value_error(self):
+        """A legacy .doc OLE2 file should raise a clear ValueError."""
+        with pytest.raises(ValueError, match="Legacy .doc files are not supported"):
+            extract_docx_text(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
