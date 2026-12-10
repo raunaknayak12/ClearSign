@@ -28,7 +28,7 @@ import { Share2, Download, MessageCircle, Home } from "lucide-react";
 
 export default function AnalysePage() {
   const router = useRouter();
-  const { state: sseState, consumeStream, reset: resetSSE, loadAnalysis } = useSSE();
+  const { state: sseState, consumeStream, reset: resetSSE, loadAnalysis, setError: setSSEError } = useSSE();
   const [activeClause, setActiveClause] = useState<ClauseCardType | null>(null);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<ClauseType | null>(null);
@@ -136,11 +136,15 @@ export default function AnalysePage() {
         const pageCount = await getPageCount(file);
         const response = await analyseDocument(file);
         await consumeStream(response, { fileName, pageCount });
-      } catch {
-        // Error is handled in SSE state
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : UI_COPY.ERROR_NETWORK;
+        setSSEError(message);
       }
     })();
-  }, [mounted, router, consumeStream, isDemo, loadAnalysis, resetSSE]);
+  }, [mounted, router, consumeStream, isDemo, loadAnalysis, resetSSE, setSSEError]);
 
   // Demo progression simulator
   useEffect(() => {
