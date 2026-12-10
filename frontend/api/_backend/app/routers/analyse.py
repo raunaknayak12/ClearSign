@@ -30,7 +30,7 @@ from ..services.classifier import classify_document
 from ..services.clause_reconciler import parse_clauses_from_json, reconcile_clauses
 from ..services.clause_segmenter import chunk_segments, segment_clauses
 from ..services.extractor import extract_text
-from ..services.groq_client import stream_breakdown
+from ..services.groq_client import LLMServiceError, stream_breakdown
 from ..services.pdf_generator import generate_report_pdf
 
 logger = logging.getLogger(__name__)
@@ -275,6 +275,11 @@ async def analyse_document(file: UploadFile = File(...)):
             )
             yield _format_sse("done", json.dumps({"total_clauses": final_count, "analysis_id": text_hash}))
 
+
+        except LLMServiceError as e:
+            logger.warning("LLM service error during document analysis: %s", e)
+            yield _format_sse("error", json.dumps({"message": str(e)}))
+            yield _format_sse("done", "{}")
 
         except Exception:
             logger.exception("Error during document analysis")
