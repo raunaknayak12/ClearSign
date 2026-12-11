@@ -14,6 +14,7 @@ from fastapi import HTTPException, UploadFile
 
 # Maximum file size in bytes (from env or default 10 MB)
 MAX_FILE_SIZE_BYTES = int(os.getenv("MAX_FILE_SIZE_MB", "10")) * 1024 * 1024
+UPLOAD_CHUNK_SIZE = 64 * 1024  # 64 KB chunks for bounded stream reading
 
 # Allowed MIME types
 ALLOWED_MIME_TYPES = {
@@ -41,14 +42,24 @@ async def validate_upload(file: UploadFile) -> tuple[bytes, str]:
         HTTPException 413: File exceeds 10 MB limit.
         HTTPException 415: File is not a valid PDF or DOCX.
     """
-    # Read file bytes into memory
-    file_bytes = await file.read()
+    # Stream-read file bytes into memory with a hard byte cap
+    buffer = bytearray()
+    while True:
+        chunk = await file.read(UPLOAD_CHUNK_SIZE)
+        if not chunk:
+            break
+        buffer.extend(chunk)
+        if len(buffer) > MAX_FILE_SIZE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="File too large. Maximum size is 10 MB.",
+            )
 
-    # ── Size check ──
-    if len(file_bytes) > MAX_FILE_SIZE_BYTES:
+    file_bytes = bytes(buffer)
+    if len(file_bytes) < 4:
         raise HTTPException(
-            status_code=413,
-            detail="File too large. Maximum size is 10 MB.",
+            status_code=415,
+            detail="Only PDF and DOCX files are accepted.",
         )
 
     # ── MIME type check ──

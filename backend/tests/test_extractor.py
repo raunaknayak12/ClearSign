@@ -75,6 +75,20 @@ startxref
         with pytest.raises(ValueError, match="Could not open this PDF"):
             extract_pdf_text(b"%PDF-1.4\ncorrupted-garbage-bytes")
 
+    def test_pdf_exceeding_page_limit_rejected(self):
+        """A PDF exceeding the page limit should raise a friendly error."""
+        import fitz
+
+        doc = fitz.open()
+        for _ in range(101):
+            page = doc.new_page()
+            page.insert_text((72, 72), "Sample clause text")
+        pdf_bytes = doc.tobytes()
+        doc.close()
+
+        with pytest.raises(ValueError, match="maximum page limit"):
+            extract_pdf_text(pdf_bytes)
+
 
 class TestDOCXExtraction:
     """Tests for DOCX text extraction."""
@@ -88,3 +102,51 @@ class TestDOCXExtraction:
         """A legacy .doc OLE2 file should raise a clear ValueError."""
         with pytest.raises(ValueError, match="Legacy .doc files are not supported"):
             extract_docx_text(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+
+    def test_docx_decompression_bomb_rejected(self):
+        """A DOCX whose uncompressed zip entries exceed the safety limit should be rejected."""
+        import io
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("word/document.xml", b"0" * (51 * 1024 * 1024))
+
+        with pytest.raises(ValueError, match="uncompressed size"):
+            extract_docx_text(buf.getvalue())
+
+
+class TestStreamUploadValidation:
+    """Tests for stream-reading upload validation."""
+
+    async def test_validate_upload_aborts_stream_at_byte_cap(self):
+        """validate_upload must stream-read in chunks and abort at MAX_FILE_SIZE_BYTES + 1."""
+        from fastapi import HTTPException
+
+        from app.middleware.file_validation import MAX_FILE_SIZE_BYTES, validate_upload
+
+        class _ChunkedUploadFile:
+            filename = "huge.pdf"
+            content_type = "application/pdf"
+
+            def __init__(self):
+                self.bytes_read = 0
+                self.total_size = MAX_FILE_SIZE_BYTES * 3
+
+            async def read(self, size: int = -1) -> bytes:
+                if size == -1:
+                    self.bytes_read = self.total_size
+                    return b"%PDF" + b"\x00" * (self.total_size - 4)
+                if self.bytes_read >= self.total_size:
+                    return b""
+                chunk_len = min(size, self.total_size - self.bytes_read)
+                prefix = b"%PDF" if self.bytes_read == 0 else b""
+                self.bytes_read += chunk_len
+                return (prefix + b"\x00" * chunk_len)[:chunk_len]
+
+        fake_file = _ChunkedUploadFile()
+        with pytest.raises(HTTPException) as exc_info:
+            await validate_upload(fake_file)  # type: ignore[arg-type]
+
+        assert exc_info.value.status_code == 413
+        assert fake_file.bytes_read < fake_file.total_size

@@ -8,6 +8,7 @@ Phase 4.4 — Context window chunking for documents exceeding ~8k tokens.
 
 import io
 import logging
+import os
 import zipfile
 
 import docx
@@ -17,6 +18,9 @@ import fitz  # PyMuPDF
 from ..models.response import DocumentAnalysis
 
 logger = logging.getLogger(__name__)
+
+MAX_PDF_PAGES = int(os.getenv("MAX_PDF_PAGES", "100"))
+MAX_DOCX_UNCOMPRESSED_BYTES = int(os.getenv("MAX_DOCX_UNCOMPRESSED_MB", "50")) * 1024 * 1024
 
 
 class DocumentExtractionError(ValueError):
@@ -55,6 +59,13 @@ def extract_pdf_text(file_bytes: bytes) -> DocumentAnalysis:
         raise DocumentExtractionError(
             "This PDF is password-protected. Please upload an unlocked PDF or DOCX.",
             code="encrypted_pdf",
+        )
+
+    if len(doc) > MAX_PDF_PAGES:
+        doc.close()
+        raise DocumentExtractionError(
+            f"This PDF exceeds the maximum page limit of {MAX_PDF_PAGES} pages.",
+            code="file_too_large",
         )
 
     pages: list[str] = []
@@ -116,7 +127,16 @@ def extract_docx_text(file_bytes: bytes) -> DocumentAnalysis:
         )
 
     try:
+        with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
+            total_uncompressed = sum(info.file_size for info in zf.infolist())
+            if total_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
+                raise DocumentExtractionError(
+                    "This DOCX file exceeds the maximum uncompressed size limit.",
+                    code="file_too_large",
+                )
         doc = docx.Document(io.BytesIO(file_bytes))
+    except DocumentExtractionError:
+        raise
     except (
         docx.opc.exceptions.PackageNotFoundError,
         zipfile.BadZipFile,
