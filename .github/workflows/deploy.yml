@@ -25,6 +25,9 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r backend/requirements.txt ruff pytest pytest-asyncio httpx
 
+      - name: Verify backend/app and frontend/api/_backend/app are in sync
+        run: diff -ruN --exclude=__pycache__ --exclude=*.pyc backend/app frontend/api/_backend/app
+
       - name: Lint Python (ruff)
         run: ruff check backend/
 

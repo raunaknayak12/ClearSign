@@ -19,6 +19,9 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install -r requirements.txt pytest pytest-asyncio httpx
+      - name: Verify backend/app and frontend/api/_backend/app are in sync
+        working-directory: .
+        run: diff -ruN --exclude=__pycache__ --exclude=*.pyc backend/app frontend/api/_backend/app
       - name: Run tests
         run: pytest tests/ -v --ignore=tests/test_upload_manual.py --ignore=tests/test_e2e.py --ignore=tests/test_multi_upload.py --ignore=tests/test_web_search.py
         env:
