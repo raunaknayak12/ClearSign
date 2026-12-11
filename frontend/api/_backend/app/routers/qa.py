@@ -59,7 +59,7 @@ async def ask_question(request: QARequest):
             if len(search_query) > 200:
                 search_query = search_query[:200]
 
-            logger.info("Performing web search for query: %s", search_query)
+            logger.info("Performing web search for Q&A context")
             search_results = await search_ddg(search_query, max_results=4)
 
             # 2. Format search results

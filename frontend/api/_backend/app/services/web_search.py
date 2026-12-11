@@ -285,7 +285,7 @@ async def search_ddg(query: str, max_results: int = 4) -> list[dict[str, str]]:
         return final_results[:max_results]
 
     except Exception:
-        logger.exception("Failed to perform web search for query: %s", query)
+        logger.exception("Failed to perform web search")
         return []
 
 
