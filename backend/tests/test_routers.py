@@ -4,6 +4,7 @@ Phase 10.1 — test_routers.py
 Tests health check, file validation (413, 415), and basic routing.
 """
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -402,5 +403,29 @@ class TestRateLimiter:
             assert len(_rate_limit_store) <= MAX_RATE_LIMIT_KEYS
         finally:
             _rate_limit_store.clear()
+
+
+class TestCorsAndSecurityHeaders:
+    """Tests for production CORS fail-closed behavior and HTTP security headers."""
+
+    def test_production_requires_allowed_origins(self, monkeypatch):
+        """get_allowed_origins must fail closed in production when ALLOWED_ORIGINS is unset."""
+        from app.main import get_allowed_origins
+
+        monkeypatch.setenv("ENVIRONMENT", "production")
+        monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
+        with pytest.raises(RuntimeError, match="ALLOWED_ORIGINS"):
+            get_allowed_origins()
+
+    def test_security_headers_present_on_responses(self):
+        """API responses must include nosniff, frame protection, CSP, Referrer-Policy, and HSTS."""
+        response = client.get("/health")
+        assert response.status_code == 200
+        headers = {k.lower(): v for k, v in response.headers.items()}
+        assert headers.get("x-content-type-options") == "nosniff"
+        assert headers.get("x-frame-options") == "DENY"
+        assert "frame-ancestors 'none'" in headers.get("content-security-policy", "")
+        assert headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+        assert "max-age=" in headers.get("strict-transport-security", "")
 
 

@@ -44,15 +44,47 @@ app = FastAPI(
 # CORS Configuration (Phase 3.2 — TRD §8.3)
 # ---------------------------------------------------------------------------
 
-allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+def get_allowed_origins() -> list[str]:
+    """Return CORS allowlist, failing closed in production if unset."""
+    env = os.getenv("ENVIRONMENT", "development").strip().lower()
+    raw_origins = os.getenv("ALLOWED_ORIGINS", "").strip()
+    if not raw_origins:
+        if env == "production":
+            raise RuntimeError("ALLOWED_ORIGINS environment variable is required in production")
+        raw_origins = "http://localhost:3000"
+    origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
+    if env == "production" and not origins:
+        raise RuntimeError("ALLOWED_ORIGINS environment variable is required in production")
+    return origins
+
+
+allowed_origins = get_allowed_origins()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in allowed_origins],
+    allow_origins=allowed_origins,
     allow_credentials=False,
     allow_methods=["POST", "GET"],
     allow_headers=["Content-Type"],
 )
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    """Attach standard HTTP security headers to all API responses."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'none'; frame-ancestors 'none'",
+    )
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Strict-Transport-Security",
+        "max-age=31536000; includeSubDomains",
+    )
+    return response
 
 # ---------------------------------------------------------------------------
 # Rate Limiting (Phase 3.3 — TRD §8.3)
