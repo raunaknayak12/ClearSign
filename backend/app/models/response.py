@@ -61,25 +61,34 @@ class ClauseCard(BaseModel):
     """
 
     clause_id: str = Field(
-        ..., description="Unique identifier for this clause (e.g. 'clause_1')."
+        ...,
+        max_length=100,
+        description="Unique identifier for this clause (e.g. 'clause_1').",
     )
     clause_title: str = Field(
-        ..., description="Short descriptive title for the clause."
+        ...,
+        max_length=300,
+        description="Short descriptive title for the clause.",
     )
     clause_type: ClauseType = Field(
         ..., description="Classification category determining badge colour."
     )
     original_text: str = Field(
-        ..., description="Verbatim clause text from the document."
+        ...,
+        max_length=20000,
+        description="Verbatim clause text from the document.",
     )
     explanation: str = Field(
-        ..., description="Plain-language explanation of what this clause means."
+        ...,
+        max_length=10000,
+        description="Plain-language explanation of what this clause means.",
     )
     is_non_standard: bool = Field(
         False, description="Whether this clause is flagged as non-standard/unusual."
     )
     grounding_statement: str | None = Field(
         None,
+        max_length=1000,
         description="Statement grounding the explanation in document text (if applicable).",
     )
 

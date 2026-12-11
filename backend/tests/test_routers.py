@@ -233,6 +233,45 @@ class TestQAEndpoint:
         # Should not be a validation error
         assert response.status_code != 422
 
+    def test_qa_oversized_clause_text_returns_422(self):
+        """clause_text exceeding max_length should be rejected with 422."""
+        response = client.post(
+            "/api/v1/qa",
+            json={
+                "question": "What does this mean?",
+                "clause_text": "x" * 20001,
+                "clause_title": "Test Clause",
+                "document_type": "NDA",
+            },
+        )
+        assert response.status_code == 422
+
+    def test_qa_oversized_clause_title_returns_422(self):
+        """clause_title exceeding max_length should be rejected with 422."""
+        response = client.post(
+            "/api/v1/qa",
+            json={
+                "question": "What does this mean?",
+                "clause_text": "Some clause text.",
+                "clause_title": "t" * 301,
+                "document_type": "NDA",
+            },
+        )
+        assert response.status_code == 422
+
+    def test_qa_oversized_document_type_returns_422(self):
+        """document_type exceeding max_length should be rejected with 422."""
+        response = client.post(
+            "/api/v1/qa",
+            json={
+                "question": "What does this mean?",
+                "clause_text": "Some clause text.",
+                "clause_title": "Test Clause",
+                "document_type": "d" * 201,
+            },
+        )
+        assert response.status_code == 422
+
 
 class TestReportEndpoint:
     """Tests for POST /api/v1/report."""
@@ -261,6 +300,56 @@ class TestReportEndpoint:
         assert response.headers["content-disposition"] == "attachment; filename=clearsign-report.pdf"
         # PDF files start with %PDF header
         assert response.content.startswith(b"%PDF")
+
+    def test_report_oversized_document_type_returns_422(self):
+        """ReportRequest document_type exceeding max_length should return 422."""
+        response = client.post(
+            "/api/v1/report",
+            json={
+                "document_type": "d" * 201,
+                "clauses": [],
+            },
+        )
+        assert response.status_code == 422
+
+    def test_report_too_many_clauses_returns_422(self):
+        """ReportRequest with more than 200 clauses should return 422."""
+        clause = {
+            "clause_id": "clause_1",
+            "clause_title": "Title",
+            "clause_type": "standard",
+            "original_text": "Text.",
+            "explanation": "Expl.",
+            "is_non_standard": False,
+        }
+        response = client.post(
+            "/api/v1/report",
+            json={
+                "document_type": "NDA",
+                "clauses": [clause] * 201,
+            },
+        )
+        assert response.status_code == 422
+
+    def test_report_oversized_clause_field_returns_422(self):
+        """ReportRequest clause with oversized original_text should return 422."""
+        response = client.post(
+            "/api/v1/report",
+            json={
+                "document_type": "NDA",
+                "clauses": [
+                    {
+                        "clause_id": "clause_1",
+                        "clause_title": "Title",
+                        "clause_type": "standard",
+                        "original_text": "x" * 20001,
+                        "explanation": "Expl.",
+                        "is_non_standard": False,
+                    }
+                ],
+            },
+        )
+        assert response.status_code == 422
 
 
 class TestSharedAnalysisEndpoint:

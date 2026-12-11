@@ -22,15 +22,18 @@ class QARequest(BaseModel):
     )
     clause_text: str = Field(
         ...,
-        description="The original text of the clause being questioned.",
+        max_length=20000,
+        description="The original text of the clause being questioned (max 20,000 characters).",
     )
     clause_title: str = Field(
         ...,
-        description="Title of the clause being questioned.",
+        max_length=300,
+        description="Title of the clause being questioned (max 300 characters).",
     )
     document_type: str = Field(
         ...,
-        description="Detected document type (e.g. 'Rental Agreement', 'NDA').",
+        max_length=200,
+        description="Detected document type (e.g. 'Rental Agreement', 'NDA'; max 200 characters).",
     )
 
 
@@ -40,6 +43,14 @@ class ReportRequest(BaseModel):
     Accepts the document type and the list of analyzed clauses.
     """
 
-    document_type: str = Field(..., description="Detected document type.")
-    clauses: list[ClauseCard] = Field(..., description="List of analysed clauses.")
+    document_type: str = Field(
+        ...,
+        max_length=200,
+        description="Detected document type (max 200 characters).",
+    )
+    clauses: list[ClauseCard] = Field(
+        ...,
+        max_length=200,
+        description="List of analysed clauses (max 200 items).",
+    )
 
