@@ -16,7 +16,7 @@ STATELESS CONSTRAINT (TRD §8.2):
 
 import os
 import time
-from collections import defaultdict
+from collections import OrderedDict
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, Response
@@ -62,39 +62,79 @@ app.add_middleware(
 
 RATE_LIMIT_REQUESTS = 30  # max requests per window
 RATE_LIMIT_WINDOW_SECONDS = 60  # window duration
+MAX_RATE_LIMIT_KEYS = 10_000  # bounded LRU cap to prevent memory growth
 
-# {ip: [(timestamp, ...), ...]}
-_rate_limit_store: dict[str, list[float]] = defaultdict(list)
+# {ip: [timestamp, ...]}
+_rate_limit_store: OrderedDict[str, list[float]] = OrderedDict()
+
+
+def _get_client_ip(request: Request) -> str:
+    """Extract client IP, preferring edge-proxy headers over socket host."""
+    cf_ip = request.headers.get("cf-connecting-ip", "").strip()
+    if cf_ip:
+        return cf_ip
+    real_ip = request.headers.get("x-real-ip", "").strip()
+    if real_ip:
+        return real_ip
+    forwarded_for = request.headers.get("x-forwarded-for", "").strip()
+    if forwarded_for:
+        parts = [p.strip() for p in forwarded_for.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
+    return request.client.host if request.client else "unknown"
+
+
+def _evict_rate_limit_store(window_start: float) -> None:
+    """Prune expired IP buckets and enforce MAX_RATE_LIMIT_KEYS via LRU."""
+    expired = [
+        ip
+        for ip, timestamps in _rate_limit_store.items()
+        if not any(t > window_start for t in timestamps)
+    ]
+    for ip in expired:
+        _rate_limit_store.pop(ip, None)
+
+    while len(_rate_limit_store) > MAX_RATE_LIMIT_KEYS:
+        _rate_limit_store.popitem(last=False)
 
 
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
-    """Simple in-memory rate limiter per client IP.
+    """In-memory TTL/LRU rate limiter per client IP.
 
-    Tracks request timestamps per IP and rejects with 429 if
-    the count exceeds RATE_LIMIT_REQUESTS within the sliding window.
+    Note: A shared store (e.g., Upstash/Redis) is required for
+    multi-instance consistency across serverless workers.
     """
-    # Skip rate limiting for health checks
-    if request.url.path == "/health":
+    if request.url.path in ("/health", "/api/health"):
         return await call_next(request)
 
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _get_client_ip(request)
     now = time.time()
     window_start = now - RATE_LIMIT_WINDOW_SECONDS
 
-    # Prune old entries
-    _rate_limit_store[client_ip] = [
-        t for t in _rate_limit_store[client_ip] if t > window_start
+    timestamps = [
+        t for t in _rate_limit_store.get(client_ip, []) if t > window_start
     ]
+    if timestamps:
+        _rate_limit_store[client_ip] = timestamps
+        _rate_limit_store.move_to_end(client_ip)
+    else:
+        _rate_limit_store.pop(client_ip, None)
 
-    if len(_rate_limit_store[client_ip]) >= RATE_LIMIT_REQUESTS:
+    if len(timestamps) >= RATE_LIMIT_REQUESTS:
         return Response(
             content='{"detail": "Too many requests. Please try again shortly."}',
             status_code=429,
             media_type="application/json",
         )
 
-    _rate_limit_store[client_ip].append(now)
+    timestamps.append(now)
+    _rate_limit_store[client_ip] = timestamps
+    _rate_limit_store.move_to_end(client_ip)
+
+    if len(_rate_limit_store) > MAX_RATE_LIMIT_KEYS:
+        _evict_rate_limit_store(window_start)
+
     return await call_next(request)
 
 

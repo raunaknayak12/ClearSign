@@ -361,3 +361,46 @@ class TestSharedAnalysisEndpoint:
         assert response.status_code == 404
 
 
+class TestRateLimiter:
+    """Tests for IP-based rate limiting and bounded memory store."""
+
+    def test_rate_limiter_isolates_clients_by_x_forwarded_for(self):
+        """Rate limit buckets should use the host-appended X-Forwarded-For client IP."""
+        from app.main import RATE_LIMIT_REQUESTS, _rate_limit_store
+
+        _rate_limit_store.clear()
+        try:
+            for _ in range(RATE_LIMIT_REQUESTS):
+                res = client.get("/api/v1/nonexistent", headers={"X-Forwarded-For": "203.0.113.10"})
+                assert res.status_code != 429
+
+            blocked = client.get("/api/v1/nonexistent", headers={"X-Forwarded-For": "203.0.113.10"})
+            assert blocked.status_code == 429
+
+            other_client = client.get(
+                "/api/v1/nonexistent",
+                headers={"X-Forwarded-For": "1.1.1.1, 203.0.113.20"},
+            )
+            assert other_client.status_code != 429
+        finally:
+            _rate_limit_store.clear()
+
+    def test_rate_limiter_evicts_expired_and_excess_keys(self, monkeypatch):
+        """In-memory rate limit store must evict expired and excess LRU keys."""
+        import time
+
+        from app.main import MAX_RATE_LIMIT_KEYS, _rate_limit_store
+
+        _rate_limit_store.clear()
+        try:
+            old_ts = time.time() - 3600
+            for i in range(MAX_RATE_LIMIT_KEYS + 50):
+                _rate_limit_store[f"198.51.100.{i}"] = [old_ts]
+
+            res = client.get("/api/v1/nonexistent", headers={"X-Forwarded-For": "203.0.113.99"})
+            assert res.status_code != 429
+            assert len(_rate_limit_store) <= MAX_RATE_LIMIT_KEYS
+        finally:
+            _rate_limit_store.clear()
+
+
