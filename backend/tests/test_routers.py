@@ -429,3 +429,22 @@ class TestCorsAndSecurityHeaders:
         assert "max-age=" in headers.get("strict-transport-security", "")
 
 
+class TestDependencyHygiene:
+    """Tests for pinned backend dependencies and supported CI runtime versions."""
+
+    def test_backend_requirements_pinned_and_ci_node_supported(self):
+        from pathlib import Path
+
+        repo_root = Path(__file__).resolve().parents[2]
+        reqs = (repo_root / "backend" / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        unpinned = [
+            line.strip()
+            for line in reqs
+            if line.strip() and not line.strip().startswith("#") and "==" not in line
+        ]
+        assert unpinned == [], f"Unpinned dependencies in backend/requirements.txt: {unpinned}"
+
+        deploy_yml = (repo_root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+        assert 'node-version: "20"' not in deploy_yml
+
+
