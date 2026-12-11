@@ -29,6 +29,10 @@ logger = logging.getLogger(__name__)
 class LLMServiceError(RuntimeError):
     """Raised when the upstream AI inference service fails."""
 
+    def __init__(self, message: str, code: str = "ai_unavailable") -> None:
+        super().__init__(message)
+        self.code = code
+
 # ---------------------------------------------------------------------------
 # Client Initialisation
 # ---------------------------------------------------------------------------
@@ -42,7 +46,10 @@ def get_client() -> AsyncGroq:
     if _client is None:
         api_key = os.getenv("GROQ_API_KEY")
         if not api_key:
-            raise RuntimeError("GROQ_API_KEY environment variable is required")
+            raise LLMServiceError(
+                "AI service configuration error. Please try again later.",
+                code="ai_unavailable",
+            )
         _client = AsyncGroq(api_key=api_key)
     return _client
 
@@ -118,17 +125,26 @@ async def call_completion(
                 await asyncio.sleep(delay)
             else:
                 raise LLMServiceError(
-                    "Our AI service is temporarily busy. Please wait a moment and try again."
+                    "Our AI service is temporarily busy. Please wait a moment and try again.",
+                    code="rate_limited",
                 ) from exc
         except AuthenticationError as exc:
             logger.error("Groq authentication failed: %s", exc)
             raise LLMServiceError(
-                "AI service configuration error. Please try again later."
+                "AI service configuration error. Please try again later.",
+                code="ai_unavailable",
             ) from exc
-        except (APITimeoutError, APIConnectionError) as exc:
-            logger.warning("Groq connection/timeout error: %s", exc)
+        except APITimeoutError as exc:
+            logger.warning("Groq timeout error: %s", exc)
             raise LLMServiceError(
-                "Could not reach the AI service in time. Please try again."
+                "The AI service timed out. Please try again.",
+                code="timeout",
+            ) from exc
+        except APIConnectionError as exc:
+            logger.warning("Groq connection error: %s", exc)
+            raise LLMServiceError(
+                "Could not reach the AI service. Please try again.",
+                code="ai_unavailable",
             ) from exc
         except APIStatusError as exc:
             fallback = _FALLBACK_MODELS.get(active_model)
@@ -199,17 +215,26 @@ async def stream_completion(
                 await asyncio.sleep(delay)
             else:
                 raise LLMServiceError(
-                    "Our AI service is temporarily busy. Please wait a moment and try again."
+                    "Our AI service is temporarily busy. Please wait a moment and try again.",
+                    code="rate_limited",
                 ) from exc
         except AuthenticationError as exc:
             logger.error("Groq authentication failed: %s", exc)
             raise LLMServiceError(
-                "AI service configuration error. Please try again later."
+                "AI service configuration error. Please try again later.",
+                code="ai_unavailable",
             ) from exc
-        except (APITimeoutError, APIConnectionError) as exc:
-            logger.warning("Groq connection/timeout error: %s", exc)
+        except APITimeoutError as exc:
+            logger.warning("Groq timeout error: %s", exc)
             raise LLMServiceError(
-                "Could not reach the AI service in time. Please try again."
+                "The AI service timed out. Please try again.",
+                code="timeout",
+            ) from exc
+        except APIConnectionError as exc:
+            logger.warning("Groq connection error: %s", exc)
+            raise LLMServiceError(
+                "Could not reach the AI service. Please try again.",
+                code="ai_unavailable",
             ) from exc
         except APIStatusError as exc:
             fallback = _FALLBACK_MODELS.get(active_model)
@@ -265,6 +290,25 @@ async def stream_breakdown(prompt: str) -> AsyncGenerator[str, None]:
         temperature=0.0,
     ):
         yield token
+
+
+async def check_model_reachable() -> bool:
+    """Check whether the Groq API key is configured and models are reachable."""
+    api_key = os.getenv("GROQ_API_KEY", "")
+    if not api_key or api_key == "test_ci_stub_key":
+        return False
+    try:
+        client = get_client()
+        models = await client.models.list()
+        available = {m.id for m in models.data}
+        return (
+            MODEL_LARGE in available
+            or DEFAULT_MODEL_LARGE in available
+            or len(available) > 0
+        )
+    except Exception as exc:
+        logger.warning("Groq health check failed: %s", type(exc).__name__)
+        return False
 
 
 async def stream_qa(prompt: str) -> AsyncGenerator[str, None]:

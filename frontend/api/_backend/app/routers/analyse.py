@@ -29,7 +29,7 @@ from ..prompts.breakdown import get_breakdown_prompt
 from ..services.classifier import classify_document
 from ..services.clause_reconciler import parse_clauses_from_json, reconcile_clauses
 from ..services.clause_segmenter import chunk_segments, segment_clauses
-from ..services.extractor import extract_text
+from ..services.extractor import DocumentExtractionError, extract_text
 from ..services.groq_client import LLMServiceError, stream_breakdown
 from ..services.pdf_generator import generate_report_pdf
 
@@ -101,8 +101,12 @@ async def analyse_document(file: UploadFile = File(...)):
         try:
             try:
                 analysis = extract_text(file_bytes, file_type)
+            except DocumentExtractionError as e:
+                yield _format_sse("error", json.dumps({"code": e.code, "message": str(e)}))
+                yield _format_sse("done", "{}")
+                return
             except ValueError as e:
-                yield _format_sse("error", json.dumps({"message": str(e)}))
+                yield _format_sse("error", json.dumps({"code": "unsupported_file", "message": str(e)}))
                 yield _format_sse("done", "{}")
                 return
 
@@ -277,15 +281,16 @@ async def analyse_document(file: UploadFile = File(...)):
 
 
         except LLMServiceError as e:
-            logger.warning("LLM service error during document analysis: %s", e)
-            yield _format_sse("error", json.dumps({"message": str(e)}))
+            logger.warning("LLM service error during document analysis (%s): %s", e.code, e)
+            yield _format_sse("error", json.dumps({"code": e.code, "message": str(e)}))
             yield _format_sse("done", "{}")
 
-        except Exception:
-            logger.exception("Error during document analysis")
+        except Exception as exc:
+            logger.exception("Error during document analysis (%s)", type(exc).__name__)
             yield _format_sse(
                 "error",
                 json.dumps({
+                    "code": "analysis_failed",
                     "message": "Something went wrong while reading your document. Please try again."
                 }),
             )

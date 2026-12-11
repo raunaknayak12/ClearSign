@@ -23,6 +23,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .routers import analyse, qa
+from .services.groq_client import MODEL_LARGE, check_model_reachable
 
 # Load environment variables from .env file
 load_dotenv()
@@ -111,6 +112,12 @@ async def health_check():
     """Health check endpoint for infrastructure monitoring.
 
     Phase 3.4 — All routes are public. No auth header required.
-    Returns 200 OK with status and version.
+    Returns 200 OK with status, version, and model reachability.
     """
-    return {"status": "ok", "version": "1.0"}
+    model_reachable = await check_model_reachable()
+    return {
+        "status": "ok",
+        "version": "1.0",
+        "model": MODEL_LARGE,
+        "model_reachable": model_reachable,
+    }

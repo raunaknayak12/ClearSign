@@ -19,6 +19,14 @@ from ..models.response import DocumentAnalysis
 logger = logging.getLogger(__name__)
 
 
+class DocumentExtractionError(ValueError):
+    """Raised when document text extraction fails with a user-facing code."""
+
+    def __init__(self, message: str, code: str = "unsupported_file") -> None:
+        super().__init__(message)
+        self.code = code
+
+
 def extract_pdf_text(file_bytes: bytes) -> DocumentAnalysis:
     """Extract text from a PDF file byte stream.
 
@@ -37,14 +45,16 @@ def extract_pdf_text(file_bytes: bytes) -> DocumentAnalysis:
     try:
         doc = fitz.open(stream=file_bytes, filetype="pdf")
     except (fitz.FileDataError, RuntimeError) as exc:
-        raise ValueError(
-            "Could not open this PDF. Please check that it is a valid, uncorrupted PDF file."
+        raise DocumentExtractionError(
+            "Could not open this PDF. Please check that it is a valid, uncorrupted PDF file.",
+            code="unsupported_file",
         ) from exc
 
     if doc.is_encrypted:
         doc.close()
-        raise ValueError(
-            "This PDF is password-protected. Please upload an unlocked PDF or DOCX."
+        raise DocumentExtractionError(
+            "This PDF is password-protected. Please upload an unlocked PDF or DOCX.",
+            code="encrypted_pdf",
         )
 
     pages: list[str] = []
@@ -100,8 +110,9 @@ def extract_docx_text(file_bytes: bytes) -> DocumentAnalysis:
         ValueError: If no text could be extracted.
     """
     if file_bytes[:4] == b"\xd0\xcf\x11\xe0":
-        raise ValueError(
-            "Legacy .doc files are not supported. Please save or export as .docx or .pdf and try again."
+        raise DocumentExtractionError(
+            "Legacy .doc files are not supported. Please save or export as .docx or .pdf and try again.",
+            code="unsupported_file",
         )
 
     try:
@@ -112,8 +123,9 @@ def extract_docx_text(file_bytes: bytes) -> DocumentAnalysis:
         KeyError,
         ValueError,
     ) as exc:
-        raise ValueError(
-            "Could not read this DOCX file. Please check that it is a valid, uncorrupted DOCX document."
+        raise DocumentExtractionError(
+            "Could not read this DOCX file. Please check that it is a valid, uncorrupted DOCX document.",
+            code="unsupported_file",
         ) from exc
 
     parts: list[str] = []

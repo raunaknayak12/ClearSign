@@ -15,12 +15,25 @@ class TestHealthCheck:
     """Tests for GET /health endpoint."""
 
     def test_health_returns_ok(self):
-        """Health check should return 200 with status and version."""
+        """Health check should return 200 with status, version, and model reachability."""
         response = client.get("/health")
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "ok"
         assert data["version"] == "1.0"
+        assert "model_reachable" in data
+        assert "model" in data
+
+    def test_api_health_checks_model_reachability(self, monkeypatch):
+        """GET /api/health should report model_reachable=True when Groq responds."""
+        async def _ok_check():
+            return True
+
+        monkeypatch.setattr("app.main.check_model_reachable", _ok_check)
+        response = client.get("/api/health")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["model_reachable"] is True
 
 
 class TestAnalyseEndpoint:
@@ -79,6 +92,59 @@ class TestAnalyseEndpoint:
         )
         assert response.status_code == 200
         assert "Our AI service is temporarily busy" in response.text
+
+    def test_analyse_error_events_include_structured_error_codes(self, monkeypatch):
+        """SSE error events should include specific machine-readable error codes."""
+        from app.models.response import DocumentAnalysis
+        from app.services.groq_client import LLMServiceError
+
+        monkeypatch.setattr(
+            "app.routers.analyse.extract_text",
+            lambda _bytes, _ft: DocumentAnalysis(
+                raw_text="Section 1. Confidentiality\nSecret info.",
+                char_count=40,
+                page_count=1,
+                file_type="pdf",
+            ),
+        )
+
+        async def _rate_limit(_text):
+            raise LLMServiceError(
+                "Our AI service is temporarily busy. Please wait a moment and try again.",
+                code="rate_limited",
+            )
+
+        monkeypatch.setattr("app.routers.analyse.classify_document", _rate_limit)
+
+        response = client.post(
+            "/api/v1/analyse",
+            files={"file": ("nda.pdf", b"%PDF-1.4\nvalid", "application/pdf")},
+        )
+        assert response.status_code == 200
+        assert '"code": "rate_limited"' in response.text
+
+    def test_backend_and_vercel_backend_in_sync(self):
+        """backend/app and frontend/api/_backend/app Python sources must stay in sync."""
+        from pathlib import Path
+
+        repo_root = Path(__file__).resolve().parents[2]
+        backend_dir = repo_root / "backend" / "app"
+        vercel_dir = repo_root / "frontend" / "api" / "_backend" / "app"
+
+        backend_files = {
+            p.relative_to(backend_dir): p.read_text(encoding="utf-8")
+            for p in backend_dir.rglob("*.py")
+        }
+        vercel_files = {
+            p.relative_to(vercel_dir): p.read_text(encoding="utf-8")
+            for p in vercel_dir.rglob("*.py")
+        }
+
+        assert set(backend_files) == set(vercel_files)
+        diffs = [
+            str(rel) for rel in backend_files if backend_files[rel] != vercel_files[rel]
+        ]
+        assert diffs == [], f"Out-of-sync files: {diffs}"
 
 
 class TestQAEndpoint:
