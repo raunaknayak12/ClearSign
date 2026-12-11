@@ -10,6 +10,7 @@ import logging
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..models.request import QARequest
 from ..prompts.qa import GROUNDING_FALLBACK, get_qa_prompt
@@ -19,6 +20,13 @@ from ..services.web_search import search_ddg
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+class _QALLMOutput(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    answer: str = Field(..., min_length=1, max_length=10000)
+    answer_found: bool = True
 
 
 def _format_sse(event: str, data: str, event_id: str | None = None) -> str:
@@ -95,12 +103,13 @@ async def ask_question(request: QARequest):
                 )
 
             try:
-                result = json.loads(json_str.strip())
-                answer = result.get("answer", GROUNDING_FALLBACK)
-                answer_found = result.get("answer_found", False)
-            except (json.JSONDecodeError, KeyError):
-                answer = full_response.strip() if full_response.strip() else GROUNDING_FALLBACK
-                answer_found = bool(full_response.strip())
+                raw_obj = json.loads(json_str.strip())
+                validated = _QALLMOutput.model_validate(raw_obj)
+                answer = validated.answer
+                answer_found = validated.answer_found
+            except (json.JSONDecodeError, KeyError, ValidationError):
+                answer = GROUNDING_FALLBACK
+                answer_found = False
 
             # 6. Stream the answer word by word to the user (simulating typing/tokens)
             words = answer.split(" ")

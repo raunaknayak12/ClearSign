@@ -10,12 +10,15 @@ max_tokens: 4096
 
 from app.services.clause_segmenter import ClauseSegment
 
+from . import DATA_ONLY_INSTRUCTION, wrap_untrusted_text
+
 BREAKDOWN_SYSTEM_PROMPT = (
     "You are ClearSign, an AI document analysis assistant. "
     "Your task is to classify and explain pre-identified clauses "
     "from a legal document in plain language.\n"
     "\n"
     "CRITICAL RULES:\n"
+    f"0. {DATA_ONLY_INSTRUCTION}\n"
     "1. Output ONLY information that is directly present in the provided document. "
     "Do NOT add any legal knowledge, assumptions, or information "
     "from outside the document.\n"
@@ -97,6 +100,8 @@ def get_breakdown_prompt(
     """
     return BREAKDOWN_SYSTEM_PROMPT.format(
         clause_count=len(segments),
-        document_type=document_type,
-        segmented_clauses=_format_segments_for_prompt(segments),
+        document_type=wrap_untrusted_text("document_type", document_type),
+        segmented_clauses=wrap_untrusted_text(
+            "clauses", _format_segments_for_prompt(segments)
+        ),
     )

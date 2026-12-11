@@ -7,10 +7,14 @@ Temperature: 0.1
 max_tokens: 256
 """
 
+from . import DATA_ONLY_INSTRUCTION, wrap_untrusted_text
+
 CLASSIFIER_SYSTEM_PROMPT = (
     "You are a document classifier. "
     "Given the first section of a legal or formal document, "
     "identify the document type.\n"
+    "\n"
+    f"{DATA_ONLY_INSTRUCTION}\n"
     "\n"
     "Respond with ONLY a valid JSON object in this exact format:\n"
     "{{\n"
@@ -47,4 +51,6 @@ def get_classifier_prompt(text_excerpt: str) -> str:
     Returns:
         Complete prompt string ready for Groq API.
     """
-    return CLASSIFIER_SYSTEM_PROMPT.format(text_excerpt=text_excerpt)
+    return CLASSIFIER_SYSTEM_PROMPT.format(
+        text_excerpt=wrap_untrusted_text("document_excerpt", text_excerpt)
+    )

@@ -3,6 +3,8 @@
 Phase 6.3 — Friendly, human-like, and highly flexible legal document assistant prompt.
 """
 
+from . import DATA_ONLY_INSTRUCTION, wrap_untrusted_text
+
 GROUNDING_FALLBACK = (
     "This document doesn't address that directly. "
     "I can only answer from what's in the file."
@@ -23,6 +25,7 @@ QA_SYSTEM_PROMPT = (
     "{search_results}\n"
     "\n"
     "CRITICAL RULES:\n"
+    f"0. {DATA_ONLY_INSTRUCTION}\n"
     "1. BE HUMAN-LIKE & CONVERSATIONAL:\n"
     "   - If the user greets you, asks how you are, "
     "or asks introductory questions, respond warmly and conversationally.\n"
@@ -78,9 +81,9 @@ def get_qa_prompt(
         Complete prompt string ready for Groq API.
     """
     return QA_SYSTEM_PROMPT.format(
-        question=question,
-        clause_text=clause_text,
-        clause_title=clause_title,
-        document_type=document_type,
-        search_results=search_results_str,
+        question=wrap_untrusted_text("question", question),
+        clause_text=wrap_untrusted_text("clause_text", clause_text),
+        clause_title=wrap_untrusted_text("clause_title", clause_title),
+        document_type=wrap_untrusted_text("document_type", document_type),
+        search_results=wrap_untrusted_text("search_results", search_results_str),
     )

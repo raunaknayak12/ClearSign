@@ -3,7 +3,45 @@
 import json
 import re
 
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from ..models.enums import ClauseType
 from .clause_segmenter import ClauseSegment
+
+_ALLOWED_CLAUSE_TYPES = {ct.value for ct in ClauseType}
+
+
+class _LLMClauseOutput(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    clause_title: str = Field(..., min_length=1, max_length=300)
+    clause_type: str = Field(default=ClauseType.STANDARD.value, max_length=50)
+    explanation: str = Field(
+        default="This clause is part of the agreement.",
+        max_length=10000,
+    )
+    is_non_standard: bool = False
+    grounding_statement: str | None = Field(default=None, max_length=1000)
+
+
+def _validate_clause_dict(item: object) -> dict | None:
+    """Validate and normalize a single LLM-returned clause object."""
+    if not isinstance(item, dict):
+        return None
+    try:
+        validated = _LLMClauseOutput.model_validate(item)
+    except ValidationError:
+        return None
+    clause_type = validated.clause_type.lower().strip()
+    if clause_type not in _ALLOWED_CLAUSE_TYPES:
+        clause_type = ClauseType.STANDARD.value
+    return {
+        "clause_title": validated.clause_title,
+        "clause_type": clause_type,
+        "explanation": validated.explanation,
+        "is_non_standard": validated.is_non_standard,
+        "grounding_statement": validated.grounding_statement,
+    }
 
 
 def parse_clauses_from_json(json_text: str) -> list[dict]:
@@ -23,9 +61,11 @@ def parse_clauses_from_json(json_text: str) -> list[dict]:
         try:
             result = json.loads(candidate)
             if isinstance(result, list):
-                return [item for item in result if isinstance(item, dict)]
+                validated = [_validate_clause_dict(item) for item in result]
+                return [item for item in validated if item is not None]
             if isinstance(result, dict):
-                return [result]
+                single = _validate_clause_dict(result)
+                return [single] if single is not None else []
         except json.JSONDecodeError:
             continue
 
@@ -34,8 +74,9 @@ def parse_clauses_from_json(json_text: str) -> list[dict]:
     for obj_str in objects:
         try:
             obj = json.loads(obj_str)
-            if isinstance(obj, dict) and "clause_title" in obj:
-                parsed.append(obj)
+            validated = _validate_clause_dict(obj)
+            if validated is not None:
+                parsed.append(validated)
         except json.JSONDecodeError:
             continue
     return parsed
