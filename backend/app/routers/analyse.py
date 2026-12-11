@@ -11,12 +11,9 @@ Phase 6.4 — SSE streaming endpoint that:
 All processing is in-memory. No file content is persisted.
 """
 
-import asyncio
-import hashlib
 import io
 import json
 import logging
-import os
 
 from fastapi import APIRouter, File, Response, UploadFile
 from fastapi.responses import StreamingResponse
@@ -34,41 +31,6 @@ from ..services.groq_client import LLMServiceError, stream_breakdown
 from ..services.pdf_generator import generate_report_pdf
 
 logger = logging.getLogger(__name__)
-
-CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cache")
-# Bump when segmentation or reconciliation logic changes to invalidate stale caches.
-CACHE_VERSION = "v2"
-
-
-def get_cached_analysis(text_hash: str) -> dict | None:
-    cache_file = os.path.join(CACHE_DIR, f"{text_hash}.json")
-    if os.path.exists(cache_file):
-        try:
-            with open(cache_file, encoding="utf-8") as f:
-                data = json.load(f)
-            # Validate structure before returning
-            if (
-                isinstance(data, dict)
-                and "document_type" in data
-                and "clauses" in data
-            ):
-                return data
-            logger.warning("Invalid cache structure in %s", cache_file)
-            return None
-        except (json.JSONDecodeError, OSError) as e:
-            logger.warning("Failed to read analysis cache: %s", e)
-            return None
-    return None
-
-
-def set_cached_analysis(text_hash: str, data: dict) -> None:
-    try:
-        os.makedirs(CACHE_DIR, exist_ok=True)
-        cache_file = os.path.join(CACHE_DIR, f"{text_hash}.json")
-        with open(cache_file, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        logger.warning("Failed to write analysis cache: %s", e)
 
 router = APIRouter()
 
@@ -108,57 +70,6 @@ async def analyse_document(file: UploadFile = File(...)):
             except ValueError as e:
                 yield _format_sse("error", json.dumps({"code": "unsupported_file", "message": str(e)}))
                 yield _format_sse("done", "{}")
-                return
-
-            text_hash = hashlib.sha256(
-                f"{CACHE_VERSION}:{analysis.raw_text}".encode()
-            ).hexdigest()
-            cached_data = get_cached_analysis(text_hash)
-            if cached_data:
-                yield _format_sse(
-                    "progress",
-                    json.dumps({
-                        "percent": 5,
-                        "message": "Document classified",
-                        "document_type": cached_data["document_type"],
-                        "confidence": cached_data["confidence"],
-                    }),
-                )
-
-                cached_clauses = cached_data.get("clauses", [])
-                for idx, clause_dict in enumerate(cached_clauses):
-                    clause = ClauseCard(**clause_dict)
-                    yield _format_sse(
-                        "clause",
-                        clause.model_dump_json(),
-                        event_id=clause.clause_id,
-                    )
-
-                    clause_counter = idx + 1
-                    estimated_total = max(clause_counter + 2, 10)
-                    progress_percent = min(
-                        int(10 + (clause_counter / estimated_total) * 85),
-                        95,
-                    )
-                    yield _format_sse(
-                        "progress",
-                        json.dumps({
-                            "percent": progress_percent,
-                            "clauses_received": clause_counter,
-                        }),
-                    )
-                    await asyncio.sleep(0.05)
-
-                final_count = len(cached_clauses)
-                yield _format_sse(
-                    "progress",
-                    json.dumps({
-                        "percent": 100,
-                        "clauses_received": final_count,
-                        "message": f"Analysis complete — {final_count} clauses covered",
-                    }),
-                )
-                yield _format_sse("done", json.dumps({"total_clauses": final_count, "analysis_id": text_hash}))
                 return
 
             doc_type_result = await classify_document(analysis.raw_text)
@@ -262,13 +173,6 @@ async def analyse_document(file: UploadFile = File(...)):
 
             final_count = len(final_clauses)
 
-            new_cache_data = {
-                "document_type": doc_type_result.document_type,
-                "confidence": doc_type_result.confidence,
-                "clauses": [c.model_dump() for c in final_clauses],
-            }
-            set_cached_analysis(text_hash, new_cache_data)
-
             yield _format_sse(
                 "progress",
                 json.dumps({
@@ -277,7 +181,7 @@ async def analyse_document(file: UploadFile = File(...)):
                     "message": f"Analysis complete — {final_count} clauses covered",
                 }),
             )
-            yield _format_sse("done", json.dumps({"total_clauses": final_count, "analysis_id": text_hash}))
+            yield _format_sse("done", json.dumps({"total_clauses": final_count}))
 
 
         except LLMServiceError as e:
@@ -342,18 +246,5 @@ async def generate_report(request: ReportRequest):
         logger.exception("Failed to generate PDF report")
         from fastapi import HTTPException
         raise HTTPException(status_code=500, detail="Could not generate PDF report. Please try again.") from e
-
-
-@router.get("/analysis/{text_hash}")
-async def get_analysis(text_hash: str):
-    """Retrieve a cached analysis by its text hash.
-
-    Allows sharing links to previously analysed documents.
-    """
-    cached = get_cached_analysis(text_hash)
-    if not cached:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="Analysis not found or expired.")
-    return cached
 
 

@@ -51,5 +51,7 @@ htmlcov/
 .mustel/
 .ruff_cache/
 tsconfig.tsbuildinfo
+backend/app/cache/
+frontend/api/_backend/app/cache/
 
 .vercel

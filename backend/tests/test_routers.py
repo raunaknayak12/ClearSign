@@ -146,6 +146,60 @@ class TestAnalyseEndpoint:
         ]
         assert diffs == [], f"Out-of-sync files: {diffs}"
 
+    def test_upload_and_analyse_writes_no_files_to_disk(self, monkeypatch):
+        """Uploading and analysing a document must not write any files to disk."""
+        from pathlib import Path
+
+        from app.models.response import DocumentAnalysis, DocumentTypeResult
+
+        cache_dir = Path(__file__).resolve().parents[1] / "app" / "cache"
+        before_files = set(cache_dir.rglob("*")) if cache_dir.exists() else set()
+
+        monkeypatch.setattr(
+            "app.routers.analyse.extract_text",
+            lambda _bytes, _ft: DocumentAnalysis(
+                raw_text="Section 1. Confidentiality\nConfidential info stays private.",
+                char_count=58,
+                page_count=1,
+                file_type="pdf",
+            ),
+        )
+
+        async def _mock_classify(_text):
+            return DocumentTypeResult(
+                document_type="NDA",
+                confidence=0.95,
+                first_2000_chars="Section 1. Confidentiality",
+            )
+
+        async def _mock_stream(_prompt):
+            import json
+
+            yield json.dumps([
+                {
+                    "clause_id": "clause_1",
+                    "clause_title": "Confidentiality",
+                    "clause_type": "confidentiality",
+                    "original_text": "Confidential info stays private.",
+                    "explanation": "Keep it secret.",
+                    "is_non_standard": False,
+                    "grounding_statement": "Section 1",
+                }
+            ])
+
+        monkeypatch.setattr("app.routers.analyse.classify_document", _mock_classify)
+        monkeypatch.setattr("app.routers.analyse.stream_breakdown", _mock_stream)
+
+        response = client.post(
+            "/api/v1/analyse",
+            files={"file": ("nda.pdf", b"%PDF-1.4\nvalid", "application/pdf")},
+        )
+        assert response.status_code == 200
+        assert "event: done" in response.text
+        assert not cache_dir.exists(), f"Cache directory should not exist: {cache_dir}"
+        after_files = set(cache_dir.rglob("*")) if cache_dir.exists() else set()
+        assert after_files - before_files == set()
+
 
 class TestQAEndpoint:
     """Tests for POST /api/v1/qa."""
@@ -210,51 +264,11 @@ class TestReportEndpoint:
 
 
 class TestSharedAnalysisEndpoint:
-    """Tests for GET /api/v1/analysis/{text_hash}."""
+    """Tests ensuring GET /api/v1/analysis/{text_hash} is removed."""
 
-    def test_get_analysis_not_found(self):
-        """Requesting a non-existent hash should return 404."""
+    def test_get_analysis_route_removed(self):
+        """Requesting any analysis hash should return 404 (privacy: no server storage)."""
         response = client.get("/api/v1/analysis/nonexistenthash123")
         assert response.status_code == 404
-
-    def test_get_analysis_ok(self):
-        """Requesting a cached analysis should return 200 with data."""
-        import json
-        import os
-
-        from app.routers.analyse import CACHE_DIR
-
-        test_hash = "testdummyhash12345"
-        cache_file = os.path.join(CACHE_DIR, f"{test_hash}.json")
-        os.makedirs(CACHE_DIR, exist_ok=True)
-
-        dummy_data = {
-            "document_type": "Test Document",
-            "confidence": 0.99,
-            "clauses": [
-                {
-                    "clause_id": "c1",
-                    "clause_title": "Test Title",
-                    "clause_type": "standard",
-                    "original_text": "Original text.",
-                    "explanation": "Explanation.",
-                    "is_non_standard": False,
-                    "grounding_statement": None
-                }
-            ]
-        }
-
-        with open(cache_file, "w", encoding="utf-8") as f:
-            json.dump(dummy_data, f)
-
-        try:
-            response = client.get(f"/api/v1/analysis/{test_hash}")
-            assert response.status_code == 200
-            data = response.json()
-            assert data["document_type"] == "Test Document"
-            assert data["clauses"][0]["clause_title"] == "Test Title"
-        finally:
-            if os.path.exists(cache_file):
-                os.remove(cache_file)
 
 
