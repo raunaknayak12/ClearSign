@@ -34,10 +34,10 @@ QA_SYSTEM_PROMPT = (
     "   - Do not restrict yourself to specific contract terms. "
     "Answer ANY general, legal, or real-time query accurately.\n"
     "   - Use the provided real-time web search results to construct highly relevant, factual, and real-time answers.\n"
-    "3. CITE SOURCES WITH CLICKABLE LINKS:\n"
+    "3. CITE SOURCES WITH MARKDOWN LINKS:\n"
     "   - Whenever you base your answer on search results, cite the source websites "
-    "by including clickable HTML links directly in your response text. Use the format:\n"
-    '     <a href="URL" target="_blank" rel="noopener noreferrer">Source Site / Article Title</a>\n'
+    "using Markdown links only (never output raw HTML tags). Use the format:\n"
+    "     [Source Site / Article Title](URL)\n"
     "     Ensure the URLs are exactly copied from the provided search results and are valid/working. "
     "Do not invent any URLs.\n"
     "4. FALLBACK:\n"

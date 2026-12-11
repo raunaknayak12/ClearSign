@@ -4,13 +4,65 @@ Phase 6.8 — Performs real-time web searches to augment Q&A context.
 """
 
 import asyncio
+import ipaddress
 import logging
-from urllib.parse import parse_qs, quote, urlparse
+import socket
+from urllib.parse import parse_qs, quote, urljoin, urlparse
 
 import httpx
 from lxml import html
 
 logger = logging.getLogger(__name__)
+
+MAX_REDIRECTS = 3
+MAX_SEARCH_RESPONSE_BYTES = 1 * 1024 * 1024  # 1 MB cap for DDG response
+MAX_VALIDATE_BODY_BYTES = 64 * 1024  # 64 KB cap when falling back to GET
+
+
+def _is_public_ip(ip_str: str) -> bool:
+    """Return True only if ip_str is a globally routable public IP address."""
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return not (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+    )
+
+
+def _is_safe_public_https_url(url: str) -> bool:
+    """Ensure URL uses HTTPS and resolves exclusively to public IP addresses."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        return False
+
+    hostname = parsed.hostname.strip().lower()
+    if hostname in {"localhost", "localhost.localdomain"}:
+        return False
+
+    # If hostname is a literal IP, validate directly
+    try:
+        ipaddress.ip_address(hostname)
+        return _is_public_ip(hostname)
+    except ValueError:
+        pass
+
+    try:
+        addr_info = socket.getaddrinfo(hostname, None)
+    except socket.gaierror:
+        return False
+
+    ips = {info[4][0].split("%")[0] for info in addr_info if info[4]}
+    return bool(ips) and all(_is_public_ip(ip) for ip in ips)
 
 # Highly trusted, reliable domains preferred for Q&A citations
 TRUSTED_DOMAINS = [
@@ -60,28 +112,54 @@ async def validate_result(result: dict) -> dict | None:
         "Cache-Control": "no-cache",
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as client:
-            # Try HEAD first for speed
-            response = await client.head(url, headers=headers)
-            if response.status_code != 200:
-                # Some servers block HEAD; try GET
-                response = await client.get(url, headers=headers)
+    if not _is_safe_public_https_url(url):
+        logger.warning("Blocked unsafe URL during validation: %s", url)
+        return None
 
-            if response.status_code == 200:
-                # Generate text fragment
-                fragment = generate_chrome_text_fragment(snippet)
-                if fragment:
-                    if "#" in url:
-                        result["url"] = f"{url}&:~:text={fragment}"
+    try:
+        async with httpx.AsyncClient(timeout=4.0, follow_redirects=False) as client:
+            current_url = url
+            for _ in range(MAX_REDIRECTS + 1):
+                response = await client.head(current_url, headers=headers)
+                if response.status_code in (403, 405, 501):
+                    async with client.stream("GET", current_url, headers=headers) as get_resp:
+                        read_bytes = 0
+                        async for chunk in get_resp.aiter_bytes():
+                            read_bytes += len(chunk)
+                            if read_bytes >= MAX_VALIDATE_BODY_BYTES:
+                                break
+                        response = get_resp
+
+                if response.status_code in (301, 302, 303, 307, 308):
+                    location = response.headers.get("location", "").strip()
+                    if not location:
+                        return None
+                    next_url = urljoin(current_url, location)
+                    if not _is_safe_public_https_url(next_url):
+                        logger.warning("Blocked unsafe redirect target: %s", next_url)
+                        return None
+                    current_url = next_url
+                    continue
+
+                if response.status_code == 200:
+                    fragment = generate_chrome_text_fragment(snippet)
+                    if fragment:
+                        if "#" in current_url:
+                            result["url"] = f"{current_url}&:~:text={fragment}"
+                        else:
+                            result["url"] = f"{current_url}#:~:text={fragment}"
                     else:
-                        result["url"] = f"{url}#:~:text={fragment}"
-                return result
-            else:
+                        result["url"] = current_url
+                    return result
+
                 logger.warning(
                     "URL %s returned status %d — filtering out",
-                    url, response.status_code,
+                    current_url, response.status_code,
                 )
+                return None
+
+            logger.warning("URL %s exceeded max redirects (%d)", url, MAX_REDIRECTS)
+            return None
     except Exception as e:
         logger.warning(
             "URL validation failed for %s: %s — filtering out",
@@ -134,16 +212,21 @@ async def search_ddg(query: str, max_results: int = 4) -> list[dict[str, str]]:
     }
 
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            response = await client.post(url, data=data, headers=headers)
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
+            async with client.stream("POST", url, data=data, headers=headers) as response:
+                if response.status_code != 200:
+                    logger.warning(
+                        "DuckDuckGo Lite search returned status code %d", response.status_code
+                    )
+                    return []
 
-        if response.status_code != 200:
-            logger.warning(
-                "DuckDuckGo Lite search returned status code %d", response.status_code
-            )
-            return []
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) >= MAX_SEARCH_RESPONSE_BYTES:
+                        break
 
-        tree = html.fromstring(response.content)
+        tree = html.fromstring(bytes(body))
         raw_results = []
         links = tree.xpath('//a[@class="result-link"]')
 
