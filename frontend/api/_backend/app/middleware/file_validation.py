@@ -13,7 +13,8 @@ import os
 from fastapi import HTTPException, UploadFile
 
 # Maximum file size in bytes (from env or default 10 MB)
-MAX_FILE_SIZE_BYTES = int(os.getenv("MAX_FILE_SIZE_MB", "10")) * 1024 * 1024
+MAX_FILE_SIZE_MB = int(os.getenv("MAX_FILE_SIZE_MB", "10"))
+MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
 UPLOAD_CHUNK_SIZE = 64 * 1024  # 64 KB chunks for bounded stream reading
 
 # Allowed MIME types
@@ -52,7 +53,7 @@ async def validate_upload(file: UploadFile) -> tuple[bytes, str]:
         if len(buffer) > MAX_FILE_SIZE_BYTES:
             raise HTTPException(
                 status_code=413,
-                detail="File too large. Maximum size is 10 MB.",
+                detail=f"File too large. Maximum size is {MAX_FILE_SIZE_MB} MB.",
             )
 
     file_bytes = bytes(buffer)

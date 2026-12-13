@@ -1,5 +1,5 @@
-import sys
 import os
+import sys
 
 # Add _backend to the system path so that imports from app work correctly
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "_backend"))

@@ -1,0 +1,10 @@
+fastapi==0.137.1
+pydantic==2.13.4
+pymupdf==1.27.2.3
+python-docx==1.2.0
+groq==1.4.0
+python-multipart==0.0.32
+python-dotenv==1.2.2
+reportlab==5.0.0
+httpx==0.28.1
+lxml==6.1.1

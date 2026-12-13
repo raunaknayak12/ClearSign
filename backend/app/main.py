@@ -18,15 +18,19 @@ import os
 import time
 from collections import OrderedDict
 
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    load_dotenv = None
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .routers import analyse, qa
 from .services.groq_client import MODEL_LARGE, check_model_reachable
 
-# Load environment variables from .env file
-load_dotenv()
+# Load environment variables from .env file when available locally
+if load_dotenv is not None:
+    load_dotenv()
 
 # ---------------------------------------------------------------------------
 # App Initialisation
